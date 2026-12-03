@@ -1,0 +1,6 @@
+{
+  "name": "CapCut Desktop Video Editor",
+  "description": "Desktop video editor web app with a CapCut-inspired dark interface, multi-track timeline, media pool, floating AI action button, and audio-script auto-sync matching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
