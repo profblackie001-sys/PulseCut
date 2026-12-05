@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerMcpRoutes } from './src/server/mcpServer.ts';
+import { registerSkill2Routes } from './src/server/skill2Routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -167,6 +168,9 @@ async function startServer() {
 
   // 0. Remote MCP (Model Context Protocol) Streamable HTTP server (/mcp + /api/mcp/projects/*)
   registerMcpRoutes(app);
+
+  // 0b. Skill 2 Long-Form Voiceover-Driven Assembly protected Gemini routes
+  registerSkill2Routes(app);
 
   // Track keys that have returned quota_exceeded so subsequent requests immediately use the next active key
   const quotaExhaustedKeys = new Set<string>();
