@@ -459,6 +459,16 @@ export default function App() {
     return Math.max(20.0, Math.ceil(max));
   }, [clips]);
 
+  // Export length: stop at the end of the last clip, like other editors. No 20 s minimum.
+  // The editor timeline keeps its own length (timelineDuration) for playback.
+  const exportDuration = useMemo(() => {
+    let end = 0;
+    for (const clip of clips) {
+      end = Math.max(end, clip.startTime + clip.duration);
+    }
+    return Math.max(1, Math.ceil(end));
+  }, [clips]);
+
   // Master voiceover audio clip lookup (strictly match track-audio-voice first so SFX clips never hijack masterAudioUrl)
   const masterAudioClip = useMemo(() => {
     return (
@@ -2326,7 +2336,7 @@ export default function App() {
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         settings={settings}
-        duration={timelineDuration}
+        duration={exportDuration}
         clips={clips}
         tracks={tracks}
         audioUrl={masterAudioUrl}
