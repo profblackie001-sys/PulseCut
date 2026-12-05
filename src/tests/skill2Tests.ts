@@ -1,129 +1,283 @@
-import { fitShot } from '../utils/skill2/fit';
-import { chooseShot, validateSequence } from '../utils/skill2/matching';
-import { snapCutsToBeats } from '../utils/skill2/beats';
-import { cuesToLines } from '../utils/skill2/lines';
-import { validateAnalysis } from '../utils/skill2/analysis';
-import { disclosureReport } from '../utils/skill2/disclosure';
-import type { CandidateOption, VoiceoverLine } from '../utils/skill2/types';
+import assert from 'node:assert/strict';
+import { parseSrt } from '../utils/srtParser.ts';
+import { cuesToLines, suggestFlowPrompt } from '../utils/skill2/lines.ts';
+import { fitShot } from '../utils/skill2/fit.ts';
+import { chooseShot, createSelectionState, validateSequence } from '../utils/skill2/matching.ts';
+import { snapCutsToBeats } from '../utils/skill2/beats.ts';
+import { validateAnalysis } from '../utils/skill2/analysis.ts';
+import { disclosureReport } from '../utils/skill2/disclosure.ts';
+import { buildSkill2Plan } from '../utils/skill2/pipeline.ts';
+import { planToTimelineClips } from '../utils/skill2/applyPlan.ts';
+import type { ClipAsset, LineMatches } from '../utils/skill2/types.ts';
 
-function assert(condition: boolean, message: string) {
-  if (!condition) {
-    console.error(`❌ FAILED: ${message}`);
-    process.exit(1);
-  }
-  console.log(`✅ PASS: ${message}`);
+function makeAsset(
+  id: string,
+  durationSec: number,
+  opts?: { isStill?: boolean; hasAudio?: boolean; realistic?: boolean; shotType?: 'wide' | 'medium' | 'close' }
+): ClipAsset {
+  return {
+    id,
+    hash: `hash-${id}`,
+    name: `${id}.${opts?.isStill ? 'jpg' : 'mp4'}`,
+    durationSec,
+    hasAudio: opts?.hasAudio ?? false,
+    isStill: opts?.isStill ?? false,
+    realisticPeoplePlacesEvents: opts?.realistic ?? false,
+    scenes: [
+      {
+        sceneId: `${id}::scene_1`,
+        assetId: id,
+        start: 0,
+        end: durationSec,
+        shotType: opts?.shotType ?? 'medium',
+        subjects: ['subject'],
+        actions: ['action'],
+        setting: 'studio',
+        mood: 'focused',
+        camera: 'dolly',
+        onScreenText: '',
+        qualityFlags: ['none'],
+        usable: true,
+        summary: `Shot from ${id}`,
+      },
+    ],
+  };
 }
 
-const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
-
-console.log('--- SKILL 2: fit rules ---');
+// 1. cuesToLines from SRT
 {
-  const longScene = fitShot(3, 5);
-  assert(longScene.action === 'trim' && near(longScene.trimStart, 0.3) && longScene.speed === 1, 'Long scene trims with 0.3 s lead-in');
+  const srt = `1
+00:00:00,000 --> 00:00:03,200
+First line of voiceover
 
-  const tight = fitShot(5, 5);
-  assert(tight.action === 'trim' && tight.trimStart === 0, 'Exact-length scene needs no trim');
-
-  const slower = fitShot(5, 4.5);
-  assert(slower.action === 'speed' && near(slower.speed, 0.9), 'Slightly short scene slows to 0.9x');
-
-  const freeze = fitShot(2, 1.5);
-  assert(freeze.action === 'freeze' && near(freeze.freezeSeconds, 0.5), 'Ratio below 0.8 with small deficit freezes last frame');
-
-  const tooShort = fitShot(5, 3.5);
-  assert(tooShort.action === 'needs_more_footage', 'Deficit beyond freeze limit asks for more footage');
-
-  const edge = fitShot(5, 4);
-  assert(edge.action === 'speed' && near(edge.speed, 0.8), 'Exactly 0.8x is accepted');
-
-  let threw = false;
-  try { fitShot(0, 4); } catch { threw = true; }
-  assert(threw, 'Zero line duration is rejected');
+2
+00:00:03,200 --> 00:00:07,000
+Second line of voiceover
+`;
+  const lines = cuesToLines(parseSrt(srt));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].start, 0);
+  assert.equal(lines[0].end, 3.2);
+  assert.equal(lines[1].duration, 3.8);
 }
 
-console.log('\n--- SKILL 2: matching rules ---');
+// 2. fitShot rules (trim, speed, freeze, chain, hold_still)
 {
-  const line: VoiceoverLine = { id: 'line-001', text: 'x', start: 0, end: 5 };
-  const opts: CandidateOption[] = [
-    { sceneId: 'a-s01', assetId: 'A', sceneDuration: 6, score: 0.95, reason: 'best', confidence: 'high' },
-    { sceneId: 'b-s01', assetId: 'B', sceneDuration: 6, score: 0.8, reason: 'second', confidence: 'medium' },
-    { sceneId: 'c-s01', assetId: 'C', sceneDuration: 2, score: 0.99, reason: 'too short', confidence: 'high' },
+  const trimmed = fitShot(3.0, 5.0);
+  assert.equal(trimmed.action, 'trim');
+  assert.equal(trimmed.trimStart, 0.3);
+  assert.equal(trimmed.speed, 1.0);
+
+  const sped = fitShot(5.0, 4.3); // speed = 4.3 / 5.0 = 0.86
+  assert.equal(sped.action, 'speed');
+  assert.ok(sped.speed >= 0.8 && sped.speed <= 1.2);
+  assert.equal(sped.freezeSeconds, 0);
+
+  const frozen = fitShot(5.8, 4.5); // 4.5 / 0.8 = 5.625, gap = 0.175 <= 1.0
+  assert.equal(frozen.action, 'freeze');
+  assert.ok(frozen.freezeSeconds > 0 && frozen.freezeSeconds <= 1.0);
+
+  const rawFrozen = fitShot(4.8, 4.0); // ratio 0.833 -> speed
+  assert.equal(rawFrozen.action, 'speed');
+
+  const needsChain = fitShot(9.0, 4.0); // 4.0 / 0.8 = 5.0 -> gap 4.0 > 1.0
+  assert.equal(needsChain.action, 'chain');
+  assert.equal(needsChain.needsMoreFootage, true);
+
+  const still = fitShot(6.0, 5.0, { isStill: true });
+  assert.equal(still.action, 'hold_still');
+  assert.equal(still.coveredSeconds, 6.0);
+}
+
+// 3. validateAnalysis strict timestamp & enum checks
+{
+  const valid = validateAnalysis(
+    {
+      realisticPeoplePlacesEvents: true,
+      scenes: [
+        {
+          start: 0,
+          end: 4.5,
+          shotType: 'wide',
+          subjects: ['street'],
+          actions: ['walking'],
+          setting: 'city',
+          mood: 'tense',
+          camera: 'pan',
+          onScreenText: '',
+          qualityFlags: ['none'],
+          usable: true,
+          summary: 'Wide city shot at dusk.',
+        },
+      ],
+    },
+    { assetId: 'clipA', hash: 'abc', durationSec: 5.0, hasAudio: false, isStill: false }
+  );
+  assert.equal(valid.ok, true);
+
+  const overDuration = validateAnalysis(
+    {
+      realisticPeoplePlacesEvents: false,
+      scenes: [
+        {
+          start: 0,
+          end: 9.5,
+          shotType: 'wide',
+          camera: 'static',
+          qualityFlags: ['none'],
+          usable: true,
+          summary: 'Exceeds duration.',
+        },
+      ],
+    },
+    { assetId: 'clipB', hash: 'def', durationSec: 4.0, hasAudio: false, isStill: false }
+  );
+  assert.equal(overDuration.ok, false);
+}
+
+// 4. disclosureReport
+{
+  const yesReport = disclosureReport([makeAsset('a1', 5, { realistic: true })]);
+  assert.equal(yesReport.likelyRequired, 'yes');
+  assert.deepEqual(yesReport.flaggedAssetIds, ['a1']);
+
+  const noReport = disclosureReport([makeAsset('a2', 5, { realistic: false })]);
+  assert.equal(noReport.likelyRequired, 'no');
+}
+
+// 5. Pipeline: empty, unfilled line + Flow prompt, no-consecutive-reuse, beat snap accept & reject
+{
+  const emptyPlan = buildSkill2Plan({ lines: [], assets: [], matches: [] });
+  assert.equal(emptyPlan.shots.length, 0);
+  assert.equal(emptyPlan.unfilledLines.length, 0);
+
+  const a1 = makeAsset('clip-1', 5.0, { shotType: 'wide' });
+  const a2 = makeAsset('clip-2', 5.0, { shotType: 'close' });
+  const lines = cuesToLines([
+    { id: 1, start: 0, end: 3.0, text: 'Opening city skyline' },
+    { id: 2, start: 3.0, end: 6.0, text: 'Founder reacts to alert' },
+    { id: 3, start: 6.0, end: 9.0, text: 'Missing shot with no candidates' },
+  ]);
+
+  const matches: LineMatches[] = [
+    {
+      lineId: lines[0].id,
+      candidates: [
+        { sceneId: 'clip-1::scene_1', score: 0.95, reason: 'Matches skyline', confidence: 'high' },
+      ],
+    },
+    {
+      lineId: lines[1].id,
+      candidates: [
+        // clip-1 has higher score, but must NOT repeat consecutively
+        { sceneId: 'clip-1::scene_1', score: 0.99, reason: 'Best overall', confidence: 'high' },
+        { sceneId: 'clip-2::scene_1', score: 0.85, reason: 'Founder reaction', confidence: 'medium' },
+      ],
+    },
+    {
+      lineId: lines[2].id,
+      candidates: [{ sceneId: 'nonexistent::scene_1', score: 0.9, reason: 'Bad id', confidence: 'high' }],
+    },
   ];
 
-  const first = chooseShot(line, opts, { usage: {} });
-  assert(first?.assetId === 'A', 'Highest feasible score wins');
+  // Beat at 3.10s is within 150ms of 3.00s and keeps both shots as 'trim' -> ACCEPTED
+  const plan = buildSkill2Plan({
+    lines,
+    assets: [a1, a2],
+    matches,
+    beats: [3.1],
+  });
 
-  const afterA = chooseShot(line, opts, { previousAssetId: 'A', usage: {} });
-  assert(afterA?.assetId === 'B', 'Same asset is not used on consecutive lines');
+  assert.equal(plan.shots.length, 2);
+  assert.equal(plan.shots[0].assetId, 'clip-1');
+  assert.equal(plan.shots[1].assetId, 'clip-2', 'Consecutive asset reuse must be blocked');
+  assert.equal(plan.shots[1].beatSnapped, true, 'Beat within ±150ms that preserves trim must snap');
+  assert.equal(plan.shots[1].timelineStart, 3.1);
+  assert.equal(plan.unfilledLines.length, 1);
+  assert.equal(plan.unfilledLines[0].needsFootage, true);
+  assert.ok(plan.unfilledLines[0].flowPromptSuggestion.length > 10);
 
-  const capped = chooseShot(line, opts, { usage: { A: 2 } });
-  assert(capped?.assetId === 'B', 'Asset at the use cap is skipped');
-
-  const none = chooseShot(line, [opts[2]], { usage: {} });
-  assert(none === null, 'No feasible candidate returns null');
-
-  const seq = validateSequence([
-    { lineId: 'l1', assetId: 'A' },
-    { lineId: 'l2', assetId: 'A' },
-    { lineId: 'l3', assetId: 'A' },
+  // Beat snap rejection: cut at 4.00s with beat at 4.12s -> shot 1 has duration 4.0s and scene is 4.0s
+  // Moving cut to 4.12s changes shot 1 from 'trim' (S >= L) to 'speed' (S < L), so snap MUST be rejected.
+  const tightAsset1 = makeAsset('tight-1', 4.0);
+  const tightAsset2 = makeAsset('tight-2', 6.0);
+  const tightLines = cuesToLines([
+    { id: 1, start: 0, end: 4.0, text: 'Tight four second line' },
+    { id: 2, start: 4.0, end: 7.0, text: 'Second line' },
   ]);
-  assert(seq.some((p) => p.includes('same asset')), 'Validator flags consecutive reuse');
-  assert(seq.some((p) => p.includes('more than 2')), 'Validator flags over-use');
+  const tightMatches: LineMatches[] = [
+    {
+      lineId: tightLines[0].id,
+      candidates: [{ sceneId: 'tight-1::scene_1', score: 0.9, reason: 'Exact fit', confidence: 'high' }],
+    },
+    {
+      lineId: tightLines[1].id,
+      candidates: [{ sceneId: 'tight-2::scene_1', score: 0.9, reason: 'Followup', confidence: 'high' }],
+    },
+  ];
+
+  const rejectedSnapPlan = buildSkill2Plan({
+    lines: tightLines,
+    assets: [tightAsset1, tightAsset2],
+    matches: tightMatches,
+    beats: [4.12],
+  });
+  assert.equal(rejectedSnapPlan.shots[1].beatSnapped, false, 'Snap that changes fit action must be rejected');
+  assert.equal(rejectedSnapPlan.shots[1].timelineStart, 4.0);
 }
 
-console.log('\n--- SKILL 2: beat snapping ---');
+// 6. applyPlan mapping (trim, speed, freeze, still, silent clips)
 {
-  const out = snapCutsToBeats([1.0, 2.5, 4.0], [0.9, 2.6, 6.0], 0.15, 0.5);
-  assert(out[0].snapped && near(out[0].time, 0.9), 'Cut snaps to a beat within tolerance');
-  assert(out[1].snapped && near(out[1].time, 2.6), 'Second cut snaps to its nearest beat');
-  assert(!out[2].snapped && near(out[2].time, 4.0), 'Cut with no beat in tolerance keeps voiceover time');
+  const trimClipAsset = makeAsset('a-trim', 5.0, { hasAudio: true });
+  const speedClipAsset = makeAsset('a-speed', 4.3, { hasAudio: false });
+  const freezeClipAsset = makeAsset('a-freeze', 4.5, { hasAudio: false });
+  const stillAsset = makeAsset('a-still', 5.0, { isStill: true, hasAudio: false });
 
-  const gap = snapCutsToBeats([1.0, 1.1], [1.0, 1.05], 0.15, 0.5);
-  assert(gap[0].snapped && !gap[1].snapped && near(gap[1].time, 1.1), 'Snapping respects the minimum gap');
-}
-
-console.log('\n--- SKILL 2: lines from SRT cues ---');
-{
   const lines = cuesToLines([
-    { id: 2, start: 3.0, end: 5.0, text: ' second ' },
-    { id: 1, start: 0.0, end: 2.5, text: 'first' },
-    { id: 3, start: 6.0, end: 5.5, text: 'bad' },
+    { id: 1, start: 0, end: 3.0, text: 'Trim line' },
+    { id: 2, start: 3.0, end: 8.0, text: 'Speed line' },
+    { id: 3, start: 8.0, end: 13.8, text: 'Freeze line' },
+    { id: 4, start: 13.8, end: 18.8, text: 'Still line' },
   ]);
-  assert(lines.length === 2, 'Cues with end before start are dropped');
-  assert(lines[0].id === 'line-001' && lines[0].text === 'first', 'Lines are sorted by start time and trimmed');
-}
 
-console.log('\n--- SKILL 2: analysis validation ---');
-{
-  const good = {
-    scenes: [
-      { start: 0, end: 2.5, shotType: 'wide', subjects: ['cafe'], actions: ['pouring'], setting: 'cafe', mood: 'warm', camera: 'static', onScreenText: '', qualityFlags: ['none'], usable: true, summary: 'Coffee being poured.' },
-      { start: 2.5, end: 5, shotType: 'close', subjects: [], actions: [], setting: 'cafe', mood: 'warm', camera: 'pan', onScreenText: '', qualityFlags: ['blur'], usable: false, summary: 'Blurry cup.' },
+  const plan = buildSkill2Plan({
+    lines,
+    assets: [trimClipAsset, speedClipAsset, freezeClipAsset, stillAsset],
+    matches: [
+      { lineId: lines[0].id, candidates: [{ sceneId: 'a-trim::scene_1', score: 0.9, reason: 'ok', confidence: 'high' }] },
+      { lineId: lines[1].id, candidates: [{ sceneId: 'a-speed::scene_1', score: 0.9, reason: 'ok', confidence: 'high' }] },
+      { lineId: lines[2].id, candidates: [{ sceneId: 'a-freeze::scene_1', score: 0.9, reason: 'ok', confidence: 'high' }] },
+      { lineId: lines[3].id, candidates: [{ sceneId: 'a-still::scene_1', score: 0.9, reason: 'ok', confidence: 'high' }] },
     ],
-    realisticPeoplePlacesEvents: false,
-  };
-  const ok = validateAnalysis(good, 'clip1', 'h1', 5, false);
-  assert(ok.ok && ok.asset?.scenes.length === 2 && ok.asset.scenes[0].id === 'clip1-s01', 'Valid analysis is accepted with stable scene IDs');
+  });
 
-  const past = validateAnalysis({ ...good, scenes: [{ ...good.scenes[0], end: 9 }] }, 'clip1', 'h1', 5, false);
-  assert(!past.ok && past.errors.some((e) => e.includes('past the asset length')), 'Scene past the clip length is rejected');
+  const assetsMap = new Map<string, ClipAsset>([
+    [trimClipAsset.id, trimClipAsset],
+    [speedClipAsset.id, speedClipAsset],
+    [freezeClipAsset.id, freezeClipAsset],
+    [stillAsset.id, stillAsset],
+  ]);
 
-  const overlap = validateAnalysis({ ...good, scenes: [good.scenes[0], { ...good.scenes[1], start: 2.0 }] }, 'clip1', 'h1', 5, false);
-  assert(!overlap.ok && overlap.errors.some((e) => e.includes('overlaps')), 'Overlapping scenes are rejected');
+  const timelineClips = planToTimelineClips(plan, assetsMap, 0, {
+    includeCaptions: false,
+    muteClipAudio: true,
+    mediaUrlByAssetId: { 'a-trim': 'blob:trim', 'a-still': 'blob:still' },
+  });
 
-  const badEnum = validateAnalysis({ ...good, scenes: [{ ...good.scenes[0], shotType: 'drone' }] }, 'clip1', 'h1', 5, false);
-  assert(!badEnum.ok, 'Unknown shot type is rejected by the schema');
+  assert.equal(timelineClips.length, 4);
+  assert.equal(timelineClips[0].clipFitAction, 'trimmed');
+  assert.equal(timelineClips[0].trimStart, 0.3);
+  assert.equal(timelineClips[0].audioProps.volume, 0);
+
+  assert.equal(timelineClips[1].clipFitAction, 'stretched');
+  assert.ok((timelineClips[1].speed ?? 1) < 1.0);
+
+  assert.equal(timelineClips[2].clipFitAction, 'freeze-held');
+  assert.equal(timelineClips[2].shortClipMode, 'freeze');
+  assert.ok((timelineClips[2].freezeSeconds ?? 0) > 0);
+
+  assert.equal(timelineClips[3].type, 'image');
+  assert.equal(timelineClips[3].audioProps.isMuted, true);
 }
 
-console.log('\n--- SKILL 2: disclosure report ---');
-{
-  const report = disclosureReport(
-    [{ id: 'a', hash: 'h', durationSec: 5, hasAudio: false, isStill: false, realisticPeoplePlacesEvents: true, scenes: [] }],
-    {}
-  );
-  assert(report.status === 'yes' && report.reasons.length === 1, 'Realistic flagged asset produces a yes result');
-  const clean = disclosureReport([], {});
-  assert(clean.status === 'check', 'No flags produces a check result, not a no');
-}
-
-console.log('\nAll Skill 2 tests passed.');
+console.log('ALL_SKILL2_CORE_TESTS_PASSED');

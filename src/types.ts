@@ -102,6 +102,8 @@ export interface TimelineClip {
   shortClipMode?: ShortClipExtendMode; // how to handle when sourceDuration < beat duration
   clipFitAction?: ClipFitAction; // 'trimmed' | 'looped' | 'freeze-held' | 'stretched' | 'exact'
   clipFitSummary?: string; // e.g. 'Trimmed 5.20s → 1.80s' or 'Looped 1.10s → 2.40s'
+  /** Exact seconds to freeze the final frame when shortClipMode === 'freeze' (used by Skill 2) */
+  freezeSeconds?: number;
   color: string;
   thumbnailUrl?: string;
   mediaUrl?: string;
@@ -348,3 +350,6 @@ export interface ProjectSettings {
   resolution: { width: number; height: number };
   sampleRate: number;
 }
+
+export type { Skill2Plan } from './utils/skill2/types.ts';
+

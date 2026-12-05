@@ -42,6 +42,7 @@ import {
 import { CustomSfxItem, getCustomSfxBlobUrl } from '../utils/customSfxStorage';
 import { InlineMatchingWidget } from './InlineMatchingWidget';
 import { InlineRecapWidget } from './InlineRecapWidget';
+import { Skill2Panel } from './Skill2Panel';
 import { AiMatchingWorkerReturn } from '../hooks/useAiMatchingWorker';
 
 export interface ChatAttachment {
@@ -188,6 +189,10 @@ export interface AiAssistantDrawerProps {
   onRemoveTrackClips?: (
     target: 'sfx' | 'bgm'
   ) => { removedCount: number; trackLabel: string };
+  onSaveUploadedFile?: (file: File) => Promise<MediaItem | null>;
+  onApplySkill2Timeline?: (clips: TimelineClip[], srtCues: SrtCue[]) => void;
+  onUndoTimeline?: () => void;
+  canUndoTimeline?: boolean;
   initialPrompt?: string | null;
   onClearInitialPrompt?: () => void;
 }
@@ -255,9 +260,14 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   onApplyColorCorrection,
   onAdjustTrackVolume,
   onRemoveTrackClips,
+  onSaveUploadedFile,
+  onApplySkill2Timeline,
+  onUndoTimeline,
+  canUndoTimeline = false,
   initialPrompt,
   onClearInitialPrompt,
 }) => {
+  const [isSkill2Open, setIsSkill2Open] = useState(false);
   const [previewingAudioRecId, setPreviewingAudioRecId] = useState<string | null>(null);
   const audioRecPlayerRef = useRef<HTMLAudioElement | null>(null);
   const [generatingSfxIds, setGeneratingSfxIds] = useState<Record<string, boolean>>({});
@@ -1385,7 +1395,11 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
       <div className="flex-1 cursor-pointer" onClick={onClose} />
 
       {/* CHAT DRAWER PANEL */}
-      <div className="w-full sm:w-[500px] md:w-[540px] h-full bg-[#121214] border-l border-[#2a2a2e] shadow-2xl flex flex-col z-[60] animate-in slide-in-from-right duration-250">
+      <div
+        className={`w-full ${
+          isSkill2Open ? 'sm:w-[760px] lg:w-[900px]' : 'sm:w-[500px] md:w-[540px]'
+        } h-full bg-[#121214] border-l border-[#2a2a2e] shadow-2xl flex flex-col z-[60] animate-in slide-in-from-right duration-250 transition-all`}
+      >
         {/* 1. TOP HEADER */}
         <div className="h-14 px-4 bg-[#18181b] border-b border-[#2a2a2e] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -1433,6 +1447,26 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
               <span className="text-xs font-semibold text-gray-200">AI Co-Editor</span>
             </div>
 
+            {isSkill2Open ? (
+              <button
+                type="button"
+                onClick={() => setIsSkill2Open(false)}
+                className="px-2.5 py-1.5 bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 text-[#00d2ff] border border-[#00d2ff]/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>Back to Chat</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsSkill2Open(true)}
+                className="px-2.5 py-1.5 bg-[#282828] hover:bg-[#323232] text-gray-200 hover:text-white border border-[#383838] rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                title="Open Skill 2: Long-form Voiceover Video Assembly"
+              >
+                <Film className="w-3.5 h-3.5 text-[#00d2ff]" />
+                <span>Skill 2 · Long-Form</span>
+              </button>
+            )}
+
             <button
               onClick={onClose}
               className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#282828] transition-colors cursor-pointer"
@@ -1442,6 +1476,20 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
             </button>
           </div>
         </div>
+
+        {isSkill2Open ? (
+          <Skill2Panel
+            existingRawSrtText={rawSrtText}
+            existingSrtCues={srtCues}
+            onSaveUploadedFile={onSaveUploadedFile}
+            onApplyTimeline={(newClips, appliedCues) => {
+              onApplySkill2Timeline?.(newClips, appliedCues);
+            }}
+            onUndoApply={onUndoTimeline}
+            canUndo={canUndoTimeline}
+          />
+        ) : (
+          <>
 
         {/* 1B. COMMAND & SEARCH HUB + ONE-CLICK ACTION CARDS */}
         {!showHistoryPanel && (
@@ -2924,6 +2972,8 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
             <span>🎙️ Voice Mic or Enter</span>
           </div>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

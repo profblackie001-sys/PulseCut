@@ -2306,6 +2306,10 @@ export default function App() {
         onSaveCustomSfx={handleSaveCustomSfx}
         customSfxList={customSfxList}
         onAssembleRecapTimeline={handleAssembleRecapTimeline}
+        onSaveUploadedFile={handleSaveUploadedFile}
+        onApplySkill2Timeline={handleAssembleRecapTimeline}
+        onUndoTimeline={handleUndo}
+        canUndoTimeline={historyIndex > 0}
         onRemovePauses={handleRemovePauses}
         onAddOrCycleCaptions={handleAddOrCycleCaptions}
         onCleanUpAudio={handleCleanUpAudio}
