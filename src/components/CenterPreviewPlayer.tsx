@@ -13,10 +13,12 @@ import {
   VolumeX,
   Download,
 } from 'lucide-react';
-import { TimelineClip, TimelineTrack, AspectRatioType, MediaItem } from '../types';
+import { TimelineClip, TimelineTrack, AspectRatioType, MediaItem, ClipCutoutConfig } from '../types';
 import { formatTimecode } from '../utils/audioWaveform';
 import { createSvgDataUrl } from '../utils/scriptPresets';
 import { evaluateKeyframeValue } from '../utils/keyframeEngine';
+import { shapeCssSize, shapePreviewPosition, captionPreviewPosition } from '../utils/shapeRender';
+import { renderVideoFrameCutout } from '../utils/backgroundRemovalEngine';
 import { processImageCutout } from '../utils/backgroundRemovalEngine';
 import { generateCssFilterFromGrade } from '../utils/colorGradingEngine';
 import { generateMaskCssClipPath } from '../utils/videoMaskEngine';
@@ -62,6 +64,7 @@ const VideoSurface: React.FC<{
   isPlaying: boolean;
   isMuted: boolean;
   volume: number;
+  cutout?: ClipCutoutConfig;
 }> = React.memo(
   ({
     src,
@@ -74,9 +77,37 @@ const VideoSurface: React.FC<{
     isPlaying,
     isMuted,
     volume,
+    cutout,
   }) => {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const isSeekingRef = useRef<boolean>(false);
+    const cutoutCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+    // Background removal on video: the video keeps playing (hidden), and each new frame is
+    // cut out onto a canvas drawn over it. Frames are capped at 480 px to keep the preview smooth.
+    useEffect(() => {
+      if (!cutout?.enabled) return;
+      const config = cutout;
+      let raf = 0;
+      let alive = true;
+      // Redraw every animation frame while the video has data. A paused video keeps its
+      // frame, but the first draw can happen before the frame is decoded, so gating on
+      // currentTime would leave the canvas blank.
+      const tick = () => {
+        if (!alive) return;
+        const video = videoRef.current;
+        const canvas = cutoutCanvasRef.current;
+        if (video && canvas && video.readyState >= 2) {
+          renderVideoFrameCutout(video, canvas, config, 480, 480);
+        }
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+      return () => {
+        alive = false;
+        cancelAnimationFrame(raf);
+      };
+    }, [cutout, src]);
 
     // Sync volume & mute immediately
     useEffect(() => {
@@ -199,13 +230,16 @@ const VideoSurface: React.FC<{
       };
     }, []);
 
+    const cutoutOn = Boolean(cutout?.enabled);
     return (
+      <>
       <video
         ref={videoRef}
         src={src}
         playsInline
         preload={isPlaying ? 'auto' : 'metadata'}
         muted={isMuted}
+        style={cutoutOn ? { opacity: 0 } : undefined}
         onSeeked={() => {
           isSeekingRef.current = false;
         }}
@@ -219,6 +253,13 @@ const VideoSurface: React.FC<{
         }}
         className="w-full h-full object-cover pointer-events-none select-none"
       />
+      {cutoutOn && (
+        <canvas
+          ref={cutoutCanvasRef}
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+        />
+      )}
+      </>
     );
   }
 );
@@ -407,12 +448,13 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
   }, [aspectRatio, containerDimensions]);
 
   // Separate clips by track visibility
-  const { visualClips, overlayClips, textClips, mainVideoClips } = useMemo(() => {
+  const { visualClips, overlayClips, textClips, mainVideoClips, shapeClips } = useMemo(() => {
     const visibleTracksMap = new Map(tracks.map((t) => [t.id, t.isVisible]));
 
     const visuals: TimelineClip[] = [];
     const overlays: TimelineClip[] = [];
     const texts: TimelineClip[] = [];
+    const shapes: TimelineClip[] = [];
     const v1List: TimelineClip[] = [];
 
     for (const clip of clips) {
@@ -428,7 +470,9 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
       const isTrackVisible = visibleTracksMap.get(clip.trackId);
       if (isTrackVisible === false) continue;
 
-      if (clip.type === 'text' || clip.trackId === 'track-text') {
+      if (clip.type === 'shape') {
+        shapes.push(clip);
+      } else if (clip.type === 'text' || clip.trackId === 'track-text') {
         texts.push(clip);
       } else if (clip.trackId === 'track-overlay' || tracks.find((t) => t.id === clip.trackId)?.type === 'overlay') {
         overlays.push(clip);
@@ -440,7 +484,7 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
       }
     }
 
-    return { visualClips: visuals, overlayClips: overlays, textClips: texts, mainVideoClips: v1List };
+    return { visualClips: visuals, overlayClips: overlays, textClips: texts, mainVideoClips: v1List, shapeClips: shapes };
   }, [clips, tracks]);
 
   // Active Visual Frame lookup with Option B Dead Space Hold
@@ -847,9 +891,7 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
                   isSelected ? 'z-20' : 'z-10'
                 }`}
               >
-                {clip.cutout?.enabled ? (
-                  <CutoutSurface clip={clip} src={resolvedImg} />
-                ) : isVideoMedia ? (
+                {isVideoMedia ? (
                   <VideoSurface
                     src={resolvedImg}
                     timeInClip={timeInClip}
@@ -861,7 +903,10 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
                     isPlaying={isPlaying}
                     isMuted={effectiveClipMuted}
                     volume={effectiveClipVolume}
+                    cutout={clip.cutout}
                   />
+                ) : clip.cutout?.enabled ? (
+                  <CutoutSurface clip={clip} src={resolvedImg} />
                 ) : (
                   <img
                     src={resolvedImg}
@@ -972,9 +1017,7 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
                   isSelected ? 'z-25' : 'z-20'
                 }`}
               >
-                {clip.cutout?.enabled ? (
-                  <CutoutSurface clip={clip} src={resolvedImg} />
-                ) : isVideoMedia ? (
+                {isVideoMedia ? (
                   <VideoSurface
                     src={resolvedImg}
                     timeInClip={timeInClip}
@@ -986,7 +1029,10 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
                     isPlaying={isPlaying}
                     isMuted={effectiveClipMuted}
                     volume={effectiveClipVolume}
+                    cutout={clip.cutout}
                   />
+                ) : clip.cutout?.enabled ? (
+                  <CutoutSurface clip={clip} src={resolvedImg} />
                 ) : (
                   <img
                     src={resolvedImg}
@@ -1025,6 +1071,45 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
             );
           })}
 
+          {/* SHAPE CLIPS (rect / ellipse), drawn under captions */}
+          {shapeClips
+            .filter((c) => currentTime >= c.startTime && currentTime < c.startTime + c.duration)
+            .map((clip) => {
+              const props = clip.shapeProps;
+              if (!props) return null;
+              const isSelected = clip.id === selectedClipId;
+              const timeInClip = Math.max(0, currentTime - clip.startTime);
+              const currentScale = evaluateKeyframeValue(clip.keyframes, 'scale', timeInClip, clip.transform.scale);
+              const currentPosX = evaluateKeyframeValue(clip.keyframes, 'positionX', timeInClip, clip.transform.positionX);
+              const currentPosY = evaluateKeyframeValue(clip.keyframes, 'positionY', timeInClip, clip.transform.positionY);
+              const currentRotation = evaluateKeyframeValue(clip.keyframes, 'rotation', timeInClip, clip.transform.rotation);
+              const currentOpacity = evaluateKeyframeValue(clip.keyframes, 'opacity', timeInClip, clip.transform.opacity);
+              const size = shapeCssSize(props);
+
+              return (
+                <div
+                  key={`shape-${clip.id}`}
+                  id={`viewport-shape-${clip.id}`}
+                  onPointerDown={(e) => handleStagePointerDown(e, clip)}
+                  onMouseDown={(e) => handleStagePointerDown(e, clip)}
+                  onTouchStart={(e) => handleStagePointerDown(e, clip)}
+                  className={`absolute z-20 cursor-move touch-none select-none ${isSelected ? 'ring-2 ring-white' : ''}`}
+                  style={{
+                    ...shapePreviewPosition(currentPosX, currentPosY, aspectRatio),
+                    width: size.width,
+                    height: size.height,
+                    boxSizing: 'border-box',
+                    background: props.fill,
+                    border: props.strokeColor && props.strokeWidth ? `${props.strokeWidth}px solid ${props.strokeColor}` : undefined,
+                    borderRadius: props.kind === 'ellipse' ? '50%' : undefined,
+                    transform: `translate(-50%, -50%) scale(${currentScale}) rotate(${currentRotation}deg)`,
+                    transformOrigin: 'center center',
+                    opacity: currentOpacity,
+                  }}
+                />
+              );
+            })}
+
           {/* TEXT CAPTION OVERLAYS (Default text from Screenshot 49) */}
           {activeTextClips.map((clip) => {
             const isSelected = clip.id === selectedClipId;
@@ -1049,7 +1134,14 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
               <div
                 key={`text-frame-${clip.id}`}
                 id={`viewport-text-${clip.id}`}
-                style={transformStyle}
+                style={{
+                  ...captionPreviewPosition(currentPosX, currentPosY, aspectRatio),
+                  transform: `translate(-50%, -50%) scale(${currentScale}) rotate(${currentRotation}deg)`,
+                  transformOrigin: 'center center',
+                  opacity: currentOpacity,
+                  // Export draws one line; no wrapping, or the block shifts vertically
+                  whiteSpace: 'nowrap',
+                }}
                 onPointerDown={(e) => handleStagePointerDown(e, clip)}
                 onMouseDown={(e) => handleStagePointerDown(e, clip)}
                 onTouchStart={(e) => handleStagePointerDown(e, clip)}
@@ -1060,7 +1152,8 @@ export const CenterPreviewPlayer: React.FC<CenterPreviewPlayerProps> = ({
                 <span
                   style={{
                     fontFamily: clip.textProps.fontFamily || 'Plus Jakarta Sans, sans-serif',
-                    fontSize: `${clip.textProps.fontSize || 38}px`,
+                    // Export draws fontSize * (frameHeight / 720) px; match it at any preview size
+                    fontSize: `${((clip.textProps.fontSize || 36) * canvasSize.height) / 720}px`,
                     color: clip.textProps.color || '#ffffff',
                     fontWeight: clip.textProps.fontWeight || '700',
                     textAlign: clip.textProps.textAlign || 'center',
