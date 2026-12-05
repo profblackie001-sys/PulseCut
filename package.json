@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx src/tests/timingEngineTests.ts && tsx src/tests/deterministicExportTests.ts && tsx src/tests/audioFoundationTests.ts && tsx src/tests/aiAssistantTests.ts && tsx src/tests/keyframeEngineTests.ts && tsx src/tests/skill2Tests.ts && tsx src/tests/skill2EndpointTests.ts && tsx src/tests/skill2IndexTests.ts",
+    "test": "tsx src/tests/timingEngineTests.ts && tsx src/tests/deterministicExportTests.ts && tsx src/tests/audioFoundationTests.ts && tsx src/tests/aiAssistantTests.ts && tsx src/tests/keyframeEngineTests.ts && tsx src/tests/skill2Tests.ts && tsx src/tests/skill2EndpointTests.ts && tsx src/tests/skill2IndexTests.ts && tsx src/tests/mcpEditorTests.ts",
     "test:skill2": "tsx src/tests/skill2Tests.ts && tsx src/tests/skill2EndpointTests.ts && tsx src/tests/skill2IndexTests.ts"
   },
   "dependencies": {

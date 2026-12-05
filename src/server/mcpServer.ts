@@ -26,6 +26,7 @@ import {
   validateMatchingEngineData,
 } from '../utils/matchingEngine.ts';
 import { TRANSITION_PRESETS } from '../utils/transitionEngine.ts';
+import { registerEditorTools } from './editorTools.ts';
 
 export type PacingStyle = 'fast' | 'balanced' | 'cinematic' | 'punchy';
 export type CaptionStylePreset =
@@ -741,6 +742,14 @@ export function registerMcpRoutes(app: Express): {
     // -----------------------------------------------------------------------
     // Tool 1: auto_edit_video
     // -----------------------------------------------------------------------
+    // Agent-built motion graphics tools (create_project, add_text_layer, set_keyframes, ...)
+    registerEditorTools(server, {
+      get: (id) => projects.get(id),
+      save: (project) => saveProject(project),
+      links: (id) => buildProjectLinks(id, getBaseUrl()),
+      validateMediaUrl: (url) => validateExternalMediaUrl(url),
+    });
+
     const assetSchema = z.object({
       url: z
         .string()

@@ -4,7 +4,13 @@ import { TimelineClip, TimelineTrack, AspectRatioType, ProjectSettings } from '.
 import { createSvgDataUrl } from './scriptPresets';
 import { audioBufferTo48kStereoArrays, mixMultiTrackPcmBuffer } from './audioMixingEngine';
 import { evaluateKeyframeValue } from './keyframeEngine';
-import { processImageCutout, clearCutoutCache } from './backgroundRemovalEngine';
+import { drawShapeClip } from './shapeRender';
+import {
+  processImageCutout,
+  clearCutoutCache,
+  getScratchCanvas,
+  renderVideoFrameCutout,
+} from './backgroundRemovalEngine';
 
 export type ExportResolution = '720p' | '1080p' | '1440p' | '4k';
 export type ExportFormat = 'mp4' | 'webm';
@@ -856,6 +862,10 @@ export async function exportDeterministicVideo(
     )
     .sort((a, b) => a.startTime - b.startTime);
 
+  const shapeClips = clips
+    .filter((c) => c.type === 'shape')
+    .sort((a, b) => a.startTime - b.startTime);
+
   const textClips = clips
     .filter((c) => c.type === 'text')
     .sort((a, b) => a.startTime - b.startTime);
@@ -1218,7 +1228,13 @@ export async function exportDeterministicVideo(
             drawSource instanceof HTMLCanvasElement ||
             (drawSource.complete && drawSource.naturalWidth > 0))
         ) {
-          if (match.clip.cutout?.enabled && !(drawSource instanceof HTMLVideoElement)) {
+          if (match.clip.cutout?.enabled && drawSource instanceof HTMLVideoElement) {
+            // Video: cut out this frame into a reusable canvas (aspect kept, capped at 1080p)
+            const scratch = getScratchCanvas(`${match.clip.id}-export-video`);
+            if (renderVideoFrameCutout(drawSource, scratch, match.clip.cutout, 1920, 1080)) {
+              drawSource = scratch;
+            }
+          } else if (match.clip.cutout?.enabled && !(drawSource instanceof HTMLVideoElement)) {
             drawSource = processImageCutout(drawSource, `${match.clip.id}-export`, match.clip.cutout);
           }
 
@@ -1298,15 +1314,48 @@ export async function exportDeterministicVideo(
         const ovClip = overlayClips[ovIdx];
         if (t < ovClip.startTime || t >= ovClip.startTime + ovClip.duration) continue;
 
-        let img =
-          visualCache.getImageSync(ovClip.id) || (await visualCache.getImage(ovClip, ovIdx));
-        if (img && (img instanceof HTMLCanvasElement || (img.complete && img.naturalWidth > 0))) {
+        let img: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | undefined;
+        if (isVideoMediaClip(ovClip)) {
+          // Overlay video: decode the frame for this timestamp, same as the main track
+          const videoEl =
+            visualCache.getVideoSync(ovClip.id) || (await visualCache.getVideo(ovClip));
+          if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+            const desiredVideoTime = computeVideoClipSourceTime(ovClip, t, videoEl.duration);
+            await seekVideoToTime(videoEl, desiredVideoTime);
+            img = videoEl;
+          }
+        } else {
+          img = visualCache.getImageSync(ovClip.id) || (await visualCache.getImage(ovClip, ovIdx));
+        }
+        if (
+          img &&
+          (img instanceof HTMLVideoElement ||
+            img instanceof HTMLCanvasElement ||
+            (img.complete && img.naturalWidth > 0))
+        ) {
           if (ovClip.cutout?.enabled) {
-            img = processImageCutout(img, `${ovClip.id}-export`, ovClip.cutout);
+            if (img instanceof HTMLVideoElement) {
+              const scratch = getScratchCanvas(`${ovClip.id}-export-video`);
+              if (renderVideoFrameCutout(img, scratch, ovClip.cutout, 1920, 1080)) {
+                img = scratch;
+              }
+            } else {
+              img = processImageCutout(img, `${ovClip.id}-export`, ovClip.cutout);
+            }
           }
 
-          const imgWidth = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
-          const imgHeight = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+          const imgWidth =
+            img instanceof HTMLImageElement
+              ? img.naturalWidth
+              : img instanceof HTMLVideoElement
+              ? img.videoWidth
+              : img.width;
+          const imgHeight =
+            img instanceof HTMLImageElement
+              ? img.naturalHeight
+              : img instanceof HTMLVideoElement
+              ? img.videoHeight
+              : img.height;
           const imgAspect = imgWidth / (imgHeight || 1);
           const canvasAspect = width / height;
 
@@ -1364,6 +1413,11 @@ export async function exportDeterministicVideo(
           renderCtx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
           renderCtx.restore();
         }
+      }
+
+      // Shape clips (rect / ellipse) drawn above video and overlays, under captions
+      for (const shapeClip of shapeClips) {
+        drawShapeClip(renderCtx, shapeClip, t, width, height);
       }
 
       // Optional burned-in subtitles (captions disabled by default)

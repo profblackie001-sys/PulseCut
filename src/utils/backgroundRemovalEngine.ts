@@ -203,23 +203,7 @@ export function processImageCutout(
 
   try {
     const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-    const data = imgData.data;
-
-    if (config.type === 'chroma') {
-      const [tr, tg, tb] = hexToRgb(config.keyColor);
-      applyChromaKeyToImageData(
-        data,
-        tr,
-        tg,
-        tb,
-        config.similarity,
-        config.smoothness,
-        config.spillReduction ?? 40
-      );
-    } else {
-      applyAutoCutoutToImageData(data, targetWidth, targetHeight, config.smoothness);
-    }
-
+    applyCutoutToPixels(imgData, targetWidth, targetHeight, config);
     ctx.putImageData(imgData, 0, 0);
 
     // Limit cache size to avoid memory bloat
@@ -249,3 +233,83 @@ export function clearCutoutCache(): void {
   cutoutCache.clear();
 }
 
+
+/** Applies the configured cutout (chroma key or auto) to pixel data in place. */
+export function applyCutoutToPixels(
+  imgData: ImageData,
+  width: number,
+  height: number,
+  config: ClipCutoutConfig
+): void {
+  const data = imgData.data;
+  if (config.type === 'chroma') {
+    const [tr, tg, tb] = hexToRgb(config.keyColor);
+    applyChromaKeyToImageData(
+      data,
+      tr,
+      tg,
+      tb,
+      config.similarity,
+      config.smoothness,
+      config.spillReduction ?? 40
+    );
+  } else {
+    applyAutoCutoutToImageData(data, width, height, config.smoothness);
+  }
+}
+
+const scratchCanvases = new Map<string, HTMLCanvasElement>();
+
+/** Reusable canvas per key, so per-frame video processing does not allocate every frame. */
+export function getScratchCanvas(key: string): HTMLCanvasElement {
+  let canvas = scratchCanvases.get(key);
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    scratchCanvases.set(key, canvas);
+  }
+  return canvas;
+}
+
+export function clearScratchCanvases(): void {
+  for (const canvas of scratchCanvases.values()) {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  scratchCanvases.clear();
+}
+
+/**
+ * Cuts out one video frame into `target`. The frame is scaled down to fit maxWidth x maxHeight
+ * (aspect kept). Returns false if the frame is not ready or pixels cannot be read.
+ */
+export function renderVideoFrameCutout(
+  video: HTMLVideoElement,
+  target: HTMLCanvasElement,
+  config: ClipCutoutConfig,
+  maxWidth: number = 1920,
+  maxHeight: number = 1080
+): boolean {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return false;
+  const scale = Math.min(1, maxWidth / vw, maxHeight / vh);
+  const w = Math.max(2, Math.round(vw * scale));
+  const h = Math.max(2, Math.round(vh * scale));
+  if (target.width !== w) target.width = w;
+  if (target.height !== h) target.height = h;
+  const ctx = target.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return false;
+  try {
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(video, 0, 0, w, h);
+    if (config.enabled) {
+      const imgData = ctx.getImageData(0, 0, w, h);
+      applyCutoutToPixels(imgData, w, h, config);
+      ctx.putImageData(imgData, 0, 0);
+    }
+    return true;
+  } catch (err) {
+    console.warn('Video cutout frame failed:', err);
+    return false;
+  }
+}

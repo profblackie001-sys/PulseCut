@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Sliders,
   Volume2,
@@ -42,6 +42,7 @@ import {
   generateFadePreset,
 } from '../utils/keyframeEngine';
 import { ColorGradingPanel } from './ColorGradingPanel';
+import { ShapePanel } from './ShapePanel';
 import { MaskInspectorPanel } from './MaskInspectorPanel';
 import { AudioEqualizerPanel } from './AudioEqualizerPanel';
 
@@ -90,7 +91,14 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   onUpdateAutoDucking,
   isVoiceoverActiveNow = false,
 }) => {
-  const [activeTab, setActiveTab] = useState<'video' | 'color' | 'mask' | 'cutout' | 'audio' | 'speed' | 'text'>('video');
+  const [activeTab, setActiveTab] = useState<'video' | 'color' | 'mask' | 'cutout' | 'audio' | 'speed' | 'text' | 'shape'>('video');
+
+  // Selecting a shape opens its Shape tab. Selecting another clip type leaves the Shape tab.
+  useEffect(() => {
+    if (selectedClip?.type === 'shape') setActiveTab('shape');
+    else if (activeTab === 'shape') setActiveTab('video');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedClip?.id, selectedClip?.type]);
   const [showImagePicker, setShowImagePicker] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -252,7 +260,30 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
 
           {/* Sub-tabs for properties (Video, Audio, Speed, Text) */}
           <div className="flex bg-[#141414] border-b border-[#262626] px-1 overflow-x-auto no-scrollbar">
-            {selectedClip.type === 'text' ? (
+            {selectedClip.type === 'shape' ? (
+              <>
+                <button
+                  onClick={() => setActiveTab('shape')}
+                  className={`flex-1 py-2 px-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                    currentTab === 'shape'
+                      ? 'border-[#00d2ff] text-white'
+                      : 'border-transparent text-[#777] hover:text-[#bbb]'
+                  }`}
+                >
+                  Shape
+                </button>
+                <button
+                  onClick={() => setActiveTab('video')}
+                  className={`flex-1 py-2 px-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                    currentTab === 'video'
+                      ? 'border-[#00d2ff] text-white'
+                      : 'border-transparent text-[#777] hover:text-[#bbb]'
+                  }`}
+                >
+                  Basic
+                </button>
+              </>
+            ) : selectedClip.type === 'text' ? (
               <button
                 onClick={() => setActiveTab('text')}
                 className={`flex-1 py-2 px-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
@@ -346,6 +377,10 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
           {/* Tab Content Panel */}
           <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
             {/* TEXT PROPERTIES TAB */}
+            {currentTab === 'shape' && selectedClip.type === 'shape' && (
+              <ShapePanel key={selectedClip.id} clip={selectedClip} onUpdateClip={onUpdateClip} />
+            )}
+
             {currentTab === 'text' && selectedClip.textProps && (
               <div className="space-y-4">
                 {/* Caption Visibility & Quick Actions Card */}

@@ -67,6 +67,15 @@ export interface ClipTextProps {
   strokeWidth?: number;
 }
 
+export interface ClipShapeProps {
+  kind: 'rect' | 'ellipse';
+  widthPct: number; // 0.1 to 100, percent of frame width
+  heightPct: number; // 0.1 to 100, percent of frame height
+  fill: string; // hex (#rgb, #rrggbb, #rrggbbaa) or rgb()/rgba()
+  strokeColor?: string;
+  strokeWidth?: number; // px, 0 to 50
+}
+
 export interface ClipCutoutConfig {
   enabled: boolean;
   type: 'chroma' | 'auto'; // Chroma key color removal OR Auto background cutout
@@ -85,7 +94,7 @@ export interface TimelineClip {
   trackId: string;
   mediaId?: string;
   name: string;
-  type: 'video' | 'image' | 'audio' | 'text';
+  type: 'video' | 'image' | 'audio' | 'text' | 'shape';
   startTime: number; // timeline start time in seconds
   duration: number; // duration on timeline in seconds
   trimStart: number; // trim offset from beginning of source media
@@ -101,6 +110,7 @@ export interface TimelineClip {
   transform: ClipTransform;
   audioProps: ClipAudioProps;
   textProps?: ClipTextProps;
+  shapeProps?: ClipShapeProps; // only when type === 'shape'
   waveformPeaks?: number[];
   detectedPhrases?: DetectedSpeechPhrase[];
   speed?: number; // 1.0 = normal
