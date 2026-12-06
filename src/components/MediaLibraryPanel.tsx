@@ -1198,7 +1198,7 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
         <div className="p-4 flex-1 overflow-y-auto text-xs text-[#888] space-y-2">
           <div className="text-xs font-semibold text-white capitalize">{activeTab} Library</div>
           <p className="text-[#666]">
-            CapCut-style built-in {activeTab} available for timeline clips. Select any timeline clip to configure animation curves and effects.
+            Built-in {activeTab} available for timeline clips. Select any timeline clip to configure animation curves and effects.
           </p>
           <div className="grid grid-cols-2 gap-2 pt-2">
             {['Speed Ramp Zoom', 'Flash Glitch', 'Directional Blur', 'Film Grain', 'Light Leak', 'Edge Glow'].map(

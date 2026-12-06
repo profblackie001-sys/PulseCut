@@ -33,7 +33,7 @@ export const CoverModal: React.FC<CoverModalProps> = ({
           <div className="flex items-center space-x-2">
             <span className="font-semibold text-sm text-white">Edit Video Cover</span>
             <span className="text-[11px] text-[#00d2c4] bg-[#00d2c4]/10 px-2 py-0.5 rounded font-mono">
-              CapCut Desktop
+              PulseCut
             </span>
           </div>
           <button
