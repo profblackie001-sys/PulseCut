@@ -97,10 +97,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* CapCut Style Brand Mark */}
         <div className="flex items-center space-x-1.5 sm:space-x-2">
           <div className="w-6 h-6 rounded-md bg-gradient-to-br from-[#00f2fe] via-[#00c6ff] to-[#0072ff] flex items-center justify-center shadow-sm shrink-0">
-            <span className="text-black font-black text-xs tracking-tighter">CC</span>
+            <span className="text-black font-black text-xs tracking-tighter">PC</span>
           </div>
           <span className="text-xs font-semibold text-[#f0f0f0] tracking-wide hidden sm:inline">
-            CapCut
+            PulseCut
           </span>
           <span className="text-[10px] font-medium text-[#777] uppercase px-1.5 py-0.5 rounded bg-[#242424] border border-[#333] hidden xs:inline">
             Desktop

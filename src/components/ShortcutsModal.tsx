@@ -31,7 +31,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
         <div className="flex items-center justify-between pb-3 border-b border-[#292929]">
           <div className="flex items-center space-x-2 text-white font-bold text-sm">
             <Keyboard className="w-4 h-4 text-[#00d2ff]" />
-            <span>CapCut Desktop Shortcuts</span>
+            <span>PulseCut Shortcuts</span>
           </div>
           <button onClick={onClose} className="text-[#888] hover:text-white p-1">
             <X className="w-4 h-4" />
