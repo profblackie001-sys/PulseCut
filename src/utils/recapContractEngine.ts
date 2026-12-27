@@ -188,6 +188,33 @@ export const DEFAULT_RECAP_PRESETS: Array<{
   },
 ];
 
+
+const MOTION_ALIASES: Record<string, RecapSceneBeat['motion']> = {
+  zoom_in:'zoom_in', slow_zoom_in:'zoom_in', zoom_out:'zoom_out', slow_zoom_out:'zoom_out',
+  pan_left:'pan_left', slow_pan_left:'pan_left', pan_right:'pan_right', slow_pan_right:'pan_right',
+  slow_push:'slow_push', static:'static',
+};
+/** Parse scenes from PulseCut contract OR Movie Recap Studio contract (video_cut/voiceover). */
+export function parseImportedRecapScenes(parsed:any): RecapSceneBeat[] {
+  if(!parsed || !Array.isArray(parsed.scenes)) return [];
+  return parsed.scenes.map((s:any, idx:number)=>{
+    const vc=s.video_cut||{}; const vo=s.voiceover||{};
+    const inSec=[s.clip_in_sec,s.inSec,vc.source_in_seconds].find((v:any)=>typeof v==='number'&&isFinite(v));
+    const outSec=[s.clip_out_sec,s.outSec,vc.source_out_seconds].find((v:any)=>typeof v==='number'&&isFinite(v));
+    const start=inSec??idx*10; const end=(outSec!==undefined&&outSec>start)?outSec:start+6;
+    const rawMotion=String(s.camera_motion||s.motion||vc.motion||'zoom_in');
+    return {
+      id:s.id||s.scene_id||`scene_0${idx+1}`,
+      beatTitle:s.title||s.beatTitle||s.chapter||`Scene Beat ${idx+1}`,
+      inSec:start, outSec:end,
+      narrationText:s.narration_text||s.narrationText||vo.text||s.narration||'',
+      voAudioFile:s.voiceover_file||vo.audio_file||`vo_scene_0${idx+1}.mp3`,
+      motion:MOTION_ALIASES[rawMotion]||'zoom_in',
+      paddingSec:typeof s.end_padding_sec==='number'?s.end_padding_sec:(typeof vo.post_padding_seconds==='number'?vo.post_padding_seconds:0.2),
+    };
+  });
+}
+
 /**
  * Builds the canonical recap_contract.json object
  */

@@ -37,6 +37,7 @@ import {
   validateRecapContract,
   generatePythonAutoEditorScript,
   convertRecapToTimelineClips,
+  parseImportedRecapScenes,
 } from '../utils/recapContractEngine';
 import { TimelineClip, SrtCue, MediaItem } from '../types';
 import {
@@ -403,15 +404,9 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
       if (file.name.toLowerCase().endsWith('.json')) {
         const parsed = JSON.parse(rawText);
         if (parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
-          const loadedScenes: RecapSceneBeat[] = parsed.scenes.map((s: any, idx: number) => ({
-            id: s.id || `scene_0${idx + 1}`,
-            beatTitle: s.title || s.beatTitle || `Scene Beat ${idx + 1}`,
-            inSec: typeof s.clip_in_sec === 'number' ? s.clip_in_sec : Number(s.inSec) || idx * 10,
-            outSec: typeof s.clip_out_sec === 'number' ? s.clip_out_sec : Number(s.outSec) || idx * 10 + 6,
-            narrationText: s.narration_text || s.narrationText || '',
-            voAudioFile: uploadedVoFile?.name || s.voiceover_file || `vo_scene_0${idx + 1}.mp3`,
-            motion: s.camera_motion || s.motion || 'zoom_in',
-            paddingSec: typeof s.end_padding_sec === 'number' ? s.end_padding_sec : 0.2,
+          const loadedScenes: RecapSceneBeat[] = parseImportedRecapScenes(parsed).map((s) => ({
+            ...s,
+            voAudioFile: uploadedVoFile?.name || s.voAudioFile,
           }));
           setScenes(loadedScenes);
           return;
