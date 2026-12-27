@@ -342,6 +342,14 @@ async function startServer() {
     }
   });
 
+
+  app.get('/api/elevenlabs/voices', async (_req,res)=>{
+    const keys=getElevenLabsApiKeys(); if(!keys.length){res.status(400).json({error:'ELEVENLABS_API_KEY not configured'});return;}
+    for(const k of keys){ const r=await fetch('https://api.elevenlabs.io/v1/voices',{headers:{'xi-api-key':k}}).catch(()=>null);
+      if(r?.ok){ const d:any=await r.json(); res.json({voices:(d.voices||[]).map((v:any)=>({voice_id:v.voice_id,name:v.name,category:v.category,preview_url:v.preview_url}))}); return; } }
+    res.status(502).json({error:'Could not list ElevenLabs voices'});
+  });
+
   // 2b. ElevenLabs Text-to-Speech voiceover endpoint (recap narration)
   app.post('/api/elevenlabs/tts', async (req, res) => {
     try {

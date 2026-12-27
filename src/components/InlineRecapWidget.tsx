@@ -121,6 +121,9 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
   const [assembledSuccess, setAssembledSuccess] = useState<string | null>(null);
   const [generatedVoUrls, setGeneratedVoUrls] = useState<Record<string,string>>({});
   const [voGenStatus, setVoGenStatus] = useState<string | null>(null);
+  const [voices, setVoices] = useState<{voice_id:string;name:string}[]>([]);
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>('');
+  const loadVoices = async () => { try{ const r=await fetch('/api/elevenlabs/voices'); const d=await r.json(); if(r.ok){ setVoices(d.voices||[]); if(d.voices?.length) setSelectedVoiceId(d.voices[0].voice_id);} else setVoGenStatus(d.error||'Voices failed'); }catch(e:any){ setVoGenStatus(e.message);} };
   const [hasHydratedRecap, setHasHydratedRecap] = useState(false);
 
   // Hydrate persisted Recap workspace & media blobs on mount
@@ -566,7 +569,7 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
     for(let i=0;i<active.length;i++){
       const sc=active[i]; setVoGenStatus(`Generating voiceover ${i+1}/${active.length}...`);
       try{
-        const r=await fetch('/api/elevenlabs/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:sc.narrationText})});
+        const r=await fetch('/api/elevenlabs/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:sc.narrationText,voice_id:selectedVoiceId||undefined})});
         if(!r.ok){ const e=await r.json().catch(()=>({})); throw new Error(e.error||`TTS ${r.status}`); }
         urls[sc.id]=URL.createObjectURL(await r.blob()); setGeneratedVoUrls({...urls});
       }catch(err:any){ setVoGenStatus(`Voiceover failed scene ${i+1}: ${err.message}`); return; }
@@ -1681,6 +1684,13 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
         </div>
 
         {/* Primary Timeline Assembly Button */}
+        <div className="flex gap-2">
+          <button onClick={loadVoices} className="px-3 py-2 rounded bg-[#202024] border border-[#32323a] text-gray-200">Load Voices</button>
+          <select value={selectedVoiceId} onChange={(e)=>setSelectedVoiceId(e.target.value)} className="flex-1 bg-[#202024] border border-[#32323a] rounded px-2 text-gray-200">
+            <option value="">Default voice</option>
+            {voices.map(v=>(<option key={v.voice_id} value={v.voice_id}>{v.name}</option>))}
+          </select>
+        </div>
         <button
           onClick={handleGenerateVoiceovers}
           className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold"
