@@ -119,6 +119,8 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
   const [selectedSceneId, setSelectedSceneId] = useState<string>('scene_01');
   const [copiedCode, setCopiedCode] = useState(false);
   const [assembledSuccess, setAssembledSuccess] = useState<string | null>(null);
+  const [generatedVoUrls, setGeneratedVoUrls] = useState<Record<string,string>>({});
+  const [voGenStatus, setVoGenStatus] = useState<string | null>(null);
   const [hasHydratedRecap, setHasHydratedRecap] = useState(false);
 
   // Hydrate persisted Recap workspace & media blobs on mount
@@ -556,6 +558,22 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
     setIsMoviePlaying(true);
   };
 
+
+  const handleGenerateVoiceovers = async () => {
+    const active = scenes.filter(sc=>sc.narrationText.trim());
+    if(!active.length){ setVoGenStatus('No narration text in scenes.'); return; }
+    const urls: Record<string,string> = {...generatedVoUrls};
+    for(let i=0;i<active.length;i++){
+      const sc=active[i]; setVoGenStatus(`Generating voiceover ${i+1}/${active.length}...`);
+      try{
+        const r=await fetch('/api/elevenlabs/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:sc.narrationText})});
+        if(!r.ok){ const e=await r.json().catch(()=>({})); throw new Error(e.error||`TTS ${r.status}`); }
+        urls[sc.id]=URL.createObjectURL(await r.blob()); setGeneratedVoUrls({...urls});
+      }catch(err:any){ setVoGenStatus(`Voiceover failed scene ${i+1}: ${err.message}`); return; }
+    }
+    setVoGenStatus(`Generated ${active.length} ElevenLabs voiceovers. Assemble to place them.`);
+  };
+
   // Direct Timeline Assembly
   const handleAssembleToEditor = () => {
     // Ensure we have scenes generated before assembling
@@ -587,6 +605,7 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
       masterVoUrl: uploadedVoUrl || undefined,
       masterVoDuration: voDuration || undefined,
       masterVoMediaId: voAssetId,
+      voAudioUrls: generatedVoUrls,
     });
 
     // Create a registered MediaItem if the user uploaded a real movie
@@ -1615,6 +1634,7 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
       )}
 
       {/* 6. SUCCESS MESSAGE */}
+      {voGenStatus && (<div className="p-2 text-purple-300">{voGenStatus}</div>)}
       {assembledSuccess && (
         <div className="p-2.5 bg-emerald-950/60 border-t border-b border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1661,6 +1681,12 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
         </div>
 
         {/* Primary Timeline Assembly Button */}
+        <button
+          onClick={handleGenerateVoiceovers}
+          className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold"
+        >
+          Generate ElevenLabs Voiceovers
+        </button>
         <button
           onClick={handleAssembleToEditor}
           className="w-full py-2.5 px-3 bg-gradient-to-r from-[#00d2ff] via-[#0284c7] to-[#2563eb] hover:brightness-110 text-white font-bold text-xs rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg active:scale-98 cursor-pointer mt-1"

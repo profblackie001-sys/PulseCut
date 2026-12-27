@@ -342,6 +342,28 @@ async function startServer() {
     }
   });
 
+  // 2b. ElevenLabs Text-to-Speech voiceover endpoint (recap narration)
+  app.post('/api/elevenlabs/tts', async (req, res) => {
+    try {
+      const apiKeys = getElevenLabsApiKeys();
+      if (!apiKeys.length) { res.status(400).json({error:'ELEVENLABS_API_KEY not configured',code:'MISSING_ELEVENLABS_KEY'}); return; }
+      const { text, voice_id, model_id } = req.body || {};
+      if (!text || typeof text !== 'string' || !text.trim()) { res.status(400).json({error:'Narration text required'}); return; }
+      if (text.length > 5000) { res.status(400).json({error:'Narration too long (5000 char max per scene)'}); return; }
+      const voiceId = (typeof voice_id==='string' && /^[A-Za-z0-9_-]{8,64}$/.test(voice_id)) ? voice_id : (process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM');
+      let lastStatus=500,lastErr='';
+      for (const apiKey of apiKeys) {
+        const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+          method:'POST', headers:{'xi-api-key':apiKey,'Content-Type':'application/json',Accept:'audio/mpeg'},
+          body:JSON.stringify({text:text.trim(),model_id:model_id||'eleven_multilingual_v2',voice_settings:{stability:0.5,similarity_boost:0.75}}),
+          signal:AbortSignal.timeout(60000)}).catch((e:any)=>{lastErr=e?.message||'timeout';return null;});
+        if (r?.ok) { const buf=Buffer.from(await r.arrayBuffer()); res.setHeader('Content-Type','audio/mpeg'); res.setHeader('Content-Length',buf.length.toString()); res.send(buf); return; }
+        if (r) { lastStatus=r.status; lastErr=await r.text().catch(()=>r.statusText); if(/quota_exceeded|invalid_api_key/i.test(lastErr)) quotaExhaustedKeys.add(apiKey); }
+      }
+      res.status(lastStatus).json({error:`ElevenLabs TTS error (${lastStatus}): ${lastErr}`,code:'ELEVENLABS_TTS_ERROR'});
+    } catch(err:any){ res.status(500).json({error:err?.message||'TTS failed'}); }
+  });
+
   // 3. Server-Side Gemini Contextual Script & Beat SFX Analyzer
   app.post('/api/ai/analyze-sfx', async (req, res) => {
     try {
