@@ -120,6 +120,7 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [assembledSuccess, setAssembledSuccess] = useState<string | null>(null);
   const [generatedVoUrls, setGeneratedVoUrls] = useState<Record<string,string>>({});
+  const [generatedVoDurations, setGeneratedVoDurations] = useState<Record<string,number>>({});
   const [voGenStatus, setVoGenStatus] = useState<string | null>(null);
   const [voices, setVoices] = useState<{voice_id:string;name:string}[]>([]);
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('');
@@ -571,7 +572,9 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
       try{
         const r=await fetch('/api/elevenlabs/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:sc.narrationText,voice_id:selectedVoiceId||undefined})});
         if(!r.ok){ const e=await r.json().catch(()=>({})); throw new Error(e.error||`TTS ${r.status}`); }
-        urls[sc.id]=URL.createObjectURL(await r.blob()); setGeneratedVoUrls({...urls});
+        const blob=await r.blob(); const url=URL.createObjectURL(blob); urls[sc.id]=url; setGeneratedVoUrls({...urls});
+        const dur=await new Promise<number>((res)=>{ const a=new Audio(); a.preload='metadata'; a.onloadedmetadata=()=>res(isFinite(a.duration)?a.duration:0); a.onerror=()=>res(0); a.src=url; });
+        if(dur>0) setGeneratedVoDurations(prev=>({...prev,[sc.id]:dur}));
       }catch(err:any){ setVoGenStatus(`Voiceover failed scene ${i+1}: ${err.message}`); return; }
     }
     setVoGenStatus(`Generated ${active.length} ElevenLabs voiceovers. Assemble to place them.`);
@@ -609,6 +612,7 @@ export const InlineRecapWidget: React.FC<InlineRecapWidgetProps> = ({
       masterVoDuration: voDuration || undefined,
       masterVoMediaId: voAssetId,
       voAudioUrls: generatedVoUrls,
+      voDurations: generatedVoDurations,
     });
 
     // Create a registered MediaItem if the user uploaded a real movie

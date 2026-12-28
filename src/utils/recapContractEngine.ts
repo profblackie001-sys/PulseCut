@@ -629,6 +629,7 @@ export function convertRecapToTimelineClips(
     masterVoDuration?: number;
     masterVoMediaId?: string;
     voAudioUrls?: Record<string, string>;
+    voDurations?: Record<string, number>;
   } = {}
 ): {
   clips: TimelineClip[];
@@ -644,7 +645,11 @@ export function convertRecapToTimelineClips(
 
   contract.scenes.forEach((scene, index) => {
     const rawDuration = Math.max(0.1, scene.clip_out_sec - scene.clip_in_sec);
-    const sceneTotalDuration = Number((rawDuration + (scene.end_padding_sec || 0.2)).toFixed(2));
+    const padding = scene.end_padding_sec || 0.2;
+    // Auto-fit: if generated voiceover is longer than the contract scene,
+    // hold the scene (video keeps playing from clip_in) until voice + padding ends.
+    const voDur = options.voDurations?.[scene.id] ?? (scene.voiceover_file ? options.voDurations?.[scene.voiceover_file] : undefined);
+    const sceneTotalDuration = Number(Math.max(rawDuration + padding, voDur ? voDur + padding : 0).toFixed(2));
     const ts = Date.now();
 
     // Build real animated Ken Burns keyframes matching scene.camera_motion
@@ -731,7 +736,7 @@ export function convertRecapToTimelineClips(
         mediaUrl: voUrl,
         color: '#38bdf8',
         startTime: currentTime,
-        duration: sceneTotalDuration,
+        duration: voDur ? Number(voDur.toFixed(2)) : sceneTotalDuration,
         trimStart: 0,
         transform: {
           scale: 1,
